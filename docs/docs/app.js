@@ -96,7 +96,7 @@ async function boot() {
   const saved = store.get("tri-theme");
   if (saved) document.documentElement.dataset.theme = saved;
   try { CONFIG = await getJSON("config.json"); } catch { CONFIG = {}; }
-  try { TP = await getJSON("training-plan.json"); } catch { TP = null; }
+  try { TP = await loadTrainingPlan(); } catch { TP = null; }
   document.title = CONFIG.title || document.title;
 
   let env = null;

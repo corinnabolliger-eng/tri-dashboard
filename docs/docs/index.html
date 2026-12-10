@@ -144,8 +144,31 @@
   </section>
 
   <div id="tip" class="tip" role="tooltip" hidden></div>
+
+  <dialog id="move-dlg" class="dlg">
+    <form method="dialog">
+      <h2>Move session</h2>
+      <p class="mv-title"></p>
+      <p class="muted mv-from"></p>
+      <label>Week<select id="mv-week"></select></label>
+      <label>Day<select id="mv-day"></select></label>
+      <div class="dlg-actions"><button class="ghost" id="mv-cancel">Cancel</button><button id="mv-ok">Move</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="cycle-dlg" class="dlg">
+    <form method="dialog">
+      <h2>Cycle-based recovery weeks</h2>
+      <p class="muted">Recovery window = 5 days before your expected period + the first 2 days of it. A week with 4 or more of these days counts as a recovery week, and the coach checks that it's lighter. Saved only in this browser, never in the repo.</p>
+      <label>Start of your last period<input type="date" id="cy-start"></label>
+      <label>Average cycle length (days)<input type="number" id="cy-len" min="20" max="40" value="28"></label>
+      <p class="muted">Tip: update the date when your next period starts, so the prediction stays accurate.</p>
+      <div class="dlg-actions"><button class="ghost" id="cy-cancel">Cancel</button><button id="cy-ok">Save</button></div>
+    </form>
+  </dialog>
 </div>
 <script src="plan.js"></script>
+<script src="planedit.js"></script>
 <script src="coach.js"></script>
 <script src="app.js"></script>
 </body>

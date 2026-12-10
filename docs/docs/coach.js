@@ -79,9 +79,10 @@ function normalise(item) {
 function weekPlan(monday) {
   const wk = TP && TP.weeks && TP.weeks[monday];
   if (wk) {
-    const days = PLAN_DAYS.map((d, i) => ({ date: addDays(monday, i), sessions: (wk.days[d] || []).map(normalise) }));
+    const days = PLAN_DAYS.map((d, i) => ({ date: addDays(monday, i), day: d,
+      sessions: (wk.days[d] || []).map((item, idx) => ({ ...normalise(item), src: { day: d, idx } })) }));
     return { monday, source: "yours", label: wk.label || "", phase: wk.phase || "", comment: wk.comment || "",
-      runLimit: wk.run_limit_km, longLimit: wk.long_run_limit_km, days };
+      runLimit: wk.run_limit_km, longLimit: wk.long_run_limit_km, days, cycle: cycleWeek(monday), blocks: blocksInWeek(monday) };
   }
   const auto = buildPlan(monday, monday === M.thisWeek, false);
   const days = auto.days.map((d) => ({
@@ -94,7 +95,7 @@ function weekPlan(monday) {
     }),
   }));
   return { monday, source: "auto", label: auto.recovery ? "Recovery week" : auto.phase, phase: auto.phase,
-    comment: PHASE_INFO[auto.phase].text, autoNotes: auto.notes, days };
+    comment: PHASE_INFO[auto.phase].text, autoNotes: auto.notes, days, cycle: cycleWeek(monday), blocks: blocksInWeek(monday) };
 }
 
 /* ------------------------------------------------------------------ projection */
@@ -106,8 +107,12 @@ function weekActualRun(monday) {
 }
 
 let COACH = null;
-function buildCoach(nWeeks = 9) {
+function buildCoach(nWeeks) {
   calibrate();
+  if (!nWeeks) {
+    const last = TP && TP.weeks ? Object.keys(TP.weeks).sort().pop() : null;
+    nWeeks = last ? Math.max(9, Math.min(40, Math.floor(daysBetween(M.thisWeek, last) / 7) + 1)) : 9;
+  }
   const R = rules();
   const weeks = [];
   for (let i = 0; i < nWeeks; i++) weeks.push(weekPlan(addDays(M.thisWeek, 7 * i)));
@@ -169,7 +174,7 @@ function buildCoach(nWeeks = 9) {
     const runKmPlan = all.reduce((s, x) => s + x.runKm, 0);
     const longPlan = all.reduce((m, x) => Math.max(m, x.runKm), 0);
     const ramp = end.ctl - start.ctl;
-    const isRecovery = RECOVERY_RE.test(`${w.label} ${w.source === "auto" ? "" : ""}`) || w.label === "Recovery week";
+    const isRecovery = RECOVERY_RE.test(w.label) || w.label === "Recovery week" || (w.cycle && w.cycle.recovery);
     const isTaper = /taper|wettkampf|race/i.test(`${w.label} ${w.phase}`);
     const isCurrent = wi === 0;
     const msgs = [];
@@ -178,6 +183,8 @@ function buildCoach(nWeeks = 9) {
     const ratio = prevLoad ? cur.load / prevLoad : null;
 
     if (w.source === "auto") add("info", "No plan entered for this week, so this is an automatic suggestion. Add it to training-plan.json.");
+    if (w.cycle && w.cycle.recovery) add("info", "Cycle recovery week: keep it lighter than the weeks around it.");
+    (w.blocks || []).forEach((b) => add("info", `${b.name}: ${fmtDay(b.from)} – ${fmtDay(b.to)}.`));
 
     // running limits (rebuild)
     if (w.runLimit != null && cur.runKm > w.runLimit + 0.5)
@@ -256,6 +263,7 @@ const VERDICT = {
 };
 const MSG_ICON = { red: "▲", amber: "◆", blue: "▼", green: "●", info: "i" };
 let PLAN_OFFSET = 0;
+let COACH_ALL = false;
 
 function renderCoach() {
   const el = document.getElementById("coach");
@@ -263,13 +271,14 @@ function renderCoach() {
   const c = buildCoach();
   const w0 = c.weeks[0];
   const v = VERDICT[w0.verdict];
-  const rows = c.weeks.map((w, i) => {
+  const shown = COACH_ALL ? c.weeks : c.weeks.slice(0, 9);
+  const rows = shown.map((w, i) => {
     const vv = VERDICT[w.verdict];
     const sportBar = ["swim", "bike", "run", "strength", "other"].filter((k) => w.bySport[k]).map((k) =>
       `<span style="flex:${w.bySport[k]} 0 0;background:${SPORT[k].color}" title="${SPORT[k].name} ${fmtHM(w.bySport[k] * 3600)}"></span>`).join("");
     return `<tr data-i="${i}" class="${i === PLAN_OFFSET ? "sel" : ""}">
       <td>${i === 0 ? "<b>This week</b>" : fmtDay(w.monday)}</td>
-      <td class="lbl">${esc(w.label || "–")}${w.source === "auto" ? ' <span class="muted">(auto)</span>' : ""}</td>
+      <td class="lbl">${w.cycle && w.cycle.recovery ? '<i class="cycdot" title="Cycle recovery week"></i>' : ""}${esc(w.label || "–")}${(w.blocks || []).map((b) => ` <span class="blk">${esc(b.name)}</span>`).join("")}${w.source === "auto" ? ' <span class="muted">(auto)</span>' : ""}</td>
       <td class="num">${fmtH(w.plannedH)} h</td>
       <td><div class="minibar">${sportBar}</div></td>
       <td class="num">${w.runKmPlan ? w.runKmPlan.toFixed(0) : "–"}${w.runLimit != null ? ` <span class="muted">/ ${w.runLimit}</span>` : ""} km</td>
@@ -286,7 +295,10 @@ function renderCoach() {
     <div class="table-wrap"><table class="coach-table">
       <thead><tr><th>Week</th><th>Plan</th><th class="num">Hours</th><th>Mix</th><th class="num">Run</th><th class="num">Load vs 4 wk</th><th class="num">Fitness (Δ)</th><th class="num">Lowest form</th><th>Coach</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
+    ${c.weeks.length > 9 ? `<button type="button" class="linkbtn" id="coach-all">${COACH_ALL ? "Show fewer weeks" : `Show all ${c.weeks.length} weeks until race day`}</button>` : ""}
     <p class="muted" style="margin-top:8px">Loads are estimated from your own Garmin history (load per hour per sport; easy run pace ${fmtClock(CAL.runPace)}/km, bike ${CAL.bikeKmh.toFixed(0)} km/h, swim ${fmtClock(CAL.swimPace)}/100 m). Click a week to open it in the plan.</p>`;
+  const allBtn = document.getElementById("coach-all");
+  if (allBtn) allBtn.onclick = () => { COACH_ALL = !COACH_ALL; renderCoach(); };
   el.querySelectorAll("tr[data-i]").forEach((tr) => tr.addEventListener("click", () => {
     PLAN_OFFSET = +tr.dataset.i; renderPlan(); renderCoachSel();
     document.getElementById("plan").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -317,20 +329,25 @@ function renderPlan() {
       const dur = `${s.est ? "~" : ""}${fmtHM(s.mins * 60)}`;
       const dist = s.km ? `${s.km} km · ` : "";
       const tag = s.intensity === "race" ? "Race" : s.hard ? (s.intensity === "very_hard" ? "Very hard" : "Hard") : s.long ? "Long" : "";
-      return `<div class="sess${past || (today && acts.length) ? " faded" : ""}" style="border-left-color:${color}">
+      const editable = w.source === "yours" && s.src;
+      return `<div class="sess${past || (today && acts.length) ? " faded" : ""}${editable ? " movable" : ""}" style="border-left-color:${color}"${editable ? ` draggable="true" tabindex="0" role="button" title="Drag to another day, or click to move" data-day="${s.src.day}" data-idx="${s.src.idx}"` : ""}>
         <div class="st">${esc(s.name)} <span>${dist}${dur}</span></div>
         ${s.target || s.note ? `<div class="sd">${esc([s.note, s.target].filter(Boolean).join(" · "))}</div>` : ""}
         ${tag ? `<div class="tag ${s.hard ? "hard" : ""}">${tag}</div>` : ""}</div>`;
     }).join("") : `<div class="sess rest"><div class="st">Rest day</div></div>`;
-    return `<div class="pday${today ? " today" : ""}${past ? " past" : ""}">
+    const cyc = cycleDay(d.date), blk = blockFor(d.date);
+    return `<div class="pday${today ? " today" : ""}${past ? " past" : ""}${cyc ? " cycday" : ""}" data-day="${PLAN_DAYS[i]}">
       <div class="ph"><b>${PLAN_DAYS[i]}</b> ${parse(d.date).getDate()}. ${MONTHS[parse(d.date).getMonth()]}${today ? ' <span class="now">Today</span>' : ""}</div>
+      ${cyc ? `<div class="daytag cyc"><i class="cycdot"></i>${cyc.label}</div>` : ""}${blk ? `<div class="daytag blk">${esc(blk.name)}</div>` : ""}
       ${doneHtml}${doneHtml && d.sessions.length ? '<div class="plbl">planned</div>' : ""}${planned}</div>`;
   }).join("");
 
-  el.innerHTML = `
+  el.innerHTML = `${editBarHtml()}
     <div class="plan-sum">
       <div>${w.label ? `<span class="phase">${esc(w.label)}</span>` : ""}${w.phase && w.phase !== w.label ? `<span class="muted">${esc(w.phase)}</span>` : ""}
         ${v ? ` <span class="pill ${v[0]}" style="margin-left:6px">${v[1]}</span>` : ""}
+        ${w.cycle && w.cycle.recovery ? ' <span class="chip cycchip"><i class="cycdot"></i>Cycle recovery week</span>' : ""}
+        ${(w.blocks || []).map((b) => ` <span class="chip blkchip">${esc(b.name)}</span>`).join("")}
         ${w.source === "auto" ? ' <span class="muted">· automatic suggestion</span>' : ""}</div>
       ${w.comment ? `<div class="comment">${esc(w.comment)}</div>` : ""}
       <div class="chips">${chips}<span class="chip total">Total ${fmtHM((w.plannedH || 0) * 3600)}</span>
@@ -338,13 +355,20 @@ function renderPlan() {
         ${PLAN_OFFSET === 0 ? `<span class="chip">Done so far ${fmtHM(done * 3600)}</span>` : ""}</div>
       ${w.msgs && PLAN_OFFSET !== 0 ? `<ul class="cmsgs small">${w.msgs.filter((m) => m.level !== "green").map((m) => `<li class="${m.level}"><span class="ic">${MSG_ICON[m.level]}</span>${esc(m.text)}</li>`).join("")}</ul>` : ""}
     </div>
-    <div class="pweek">${dayHtml}</div>`;
+    <div class="pweek">${dayHtml}</div>
+    <div class="plan-foot">${w.source === "yours" ? '<span class="muted">Drag a session to another day, or click it to move it to another week.</span>' : '<span class="muted">Automatic weeks can\'t be edited. Add the week to training-plan.json first.</span>'}
+      <span>${cycleLineHtml()}</span></div>`;
+  bindPlanEditing(w);
+  bindEditBar();
+  const cy = document.getElementById("cy-open");
+  if (cy) cy.onclick = openCycleDialog;
 }
 
 function initPlanTabs() {
   document.querySelectorAll("#plan-nav button[data-n]").forEach((b) => b.addEventListener("click", () => {
     const n = +b.dataset.n;
-    PLAN_OFFSET = n === 0 ? 0 : Math.max(0, Math.min(8, PLAN_OFFSET + n));
+    const maxOff = COACH ? COACH.weeks.length - 1 : 8;
+    PLAN_OFFSET = n === 0 ? 0 : Math.max(0, Math.min(maxOff, PLAN_OFFSET + n));
     renderPlan(); renderCoachSel();
   }));
 }
